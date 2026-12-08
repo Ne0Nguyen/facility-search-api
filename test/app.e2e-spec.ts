@@ -1,0 +1,131 @@
+import { INestApplication } from '@nestjs/common';
+import { Test } from '@nestjs/testing';
+import request from 'supertest';
+import { App } from 'supertest/types.js';
+import { AppModule } from '../src/app.module.js';
+
+// Starts the whole app and calls it over HTTP, like a real client would.
+describe('Facility Search API (e2e)', () => {
+  let app: INestApplication<App>;
+  let token: string;
+
+  /** A GET request that carries the token. */
+  const get = (path: string) =>
+    request(app.getHttpServer())
+      .get(path)
+      .set('Authorization', `Bearer ${token}`);
+
+  beforeAll(async () => {
+    const moduleRef = await Test.createTestingModule({
+      imports: [AppModule],
+    }).compile();
+    app = moduleRef.createNestApplication();
+    await app.init();
+
+    // Sign in once and reuse the token (the mock login takes 0.5-2 seconds).
+    const response = await request(app.getHttpServer())
+      .post('/auth/login')
+      .send({ email: 'jane@example.com', password: 'secret' })
+      .expect(200);
+    token = response.body.token;
+  }, 15_000);
+
+  afterAll(() => app.close());
+
+  describe('authentication', () => {
+    it('answers 401 without a token', async () => {
+      await request(app.getHttpServer()).get('/facilities?q=City').expect(401);
+      await request(app.getHttpServer())
+        .get('/facilities/facility-001')
+        .expect(401);
+    });
+
+    it('answers 401 for a token that is not valid', () =>
+      request(app.getHttpServer())
+        .get('/facilities')
+        .set('Authorization', 'Bearer not-a-real-token')
+        .expect(401));
+
+    it('answers 401 for a login with wrong credentials', () =>
+      request(app.getHttpServer())
+        .post('/auth/login')
+        .send({ email: 'jane@example.com', password: 'error' })
+        .expect(401));
+
+    it('answers 400 for a login without a valid email', () =>
+      request(app.getHttpServer())
+        .post('/auth/login')
+        .send({ email: 'not-an-email', password: 'secret' })
+        .expect(400));
+  });
+
+  describe('GET /facilities', () => {
+    it('finds facilities by part of their name', async () => {
+      const response = await get('/facilities?q=City').expect(200);
+
+      expect(response.body).toEqual({
+        data: [
+          {
+            id: 'facility-001',
+            name: 'City Fitness Central',
+            address: '123 Market St, Sydney, NSW 2000',
+          },
+        ],
+        meta: { page: 1, limit: 20, total: 1, totalPages: 1 },
+      });
+    });
+
+    it('filters by amenities', async () => {
+      const pool = await get('/facilities?amenities=Pool&limit=100').expect(
+        200,
+      );
+      const poolOrSauna = await get(
+        '/facilities?amenities=Pool,Sauna&limit=100',
+      ).expect(200);
+
+      expect(pool.body.meta.total).toBeGreaterThan(0);
+      expect(pool.body.meta.total).toBeLessThan(100);
+      expect(poolOrSauna.body.meta.total).toBeGreaterThanOrEqual(
+        pool.body.meta.total,
+      );
+    });
+
+    it('paginates', async () => {
+      const response = await get('/facilities?limit=5&page=2').expect(200);
+
+      expect(response.body.data).toHaveLength(5);
+      expect(response.body.meta).toEqual({
+        page: 2,
+        limit: 5,
+        total: 100,
+        totalPages: 20,
+      });
+    });
+
+    it('answers 400 for an invalid page or limit', async () => {
+      await get('/facilities?limit=101').expect(400);
+      await get('/facilities?page=0').expect(400);
+      await get('/facilities?page=abc').expect(400);
+    });
+  });
+
+  describe('GET /facilities/:id', () => {
+    it('returns the name, address, amenities and coordinates', async () => {
+      const response = await get('/facilities/facility-001').expect(200);
+
+      expect(response.body).toEqual({
+        id: 'facility-001',
+        name: 'City Fitness Central',
+        address: '123 Market St, Sydney, NSW 2000',
+        location: { latitude: -33.8703, longitude: 151.208 },
+        facilities: ['Pool', 'Sauna', '24/7 Access', 'Yoga Classes'],
+      });
+    });
+
+    it('answers 404 for an unknown id', () =>
+      get('/facilities/facility-999').expect(404));
+  });
+
+  it('GET /health works without a token', () =>
+    request(app.getHttpServer()).get('/health').expect(200, { status: 'ok' }));
+});
