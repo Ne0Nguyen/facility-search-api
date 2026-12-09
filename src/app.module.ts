@@ -9,6 +9,19 @@ import { HealthController } from './health.controller.js';
 
 export const { ObserveModule, ObserveInstrument } = createObserveModule();
 
+/** THROTTLE_LIMIT from the environment, 100 when unset. Fails fast on a bad value. */
+function throttleLimit(): number {
+  const raw = process.env.THROTTLE_LIMIT?.trim();
+  if (!raw) return 100;
+  const limit = Number(raw);
+  if (!Number.isInteger(limit) || limit < 1) {
+    throw new Error(
+      `THROTTLE_LIMIT must be a positive integer, got "${process.env.THROTTLE_LIMIT}"`,
+    );
+  }
+  return limit;
+}
+
 @Module({
   imports: [
     // Tracing, logs and error telemetry. Off until the project is linked:
@@ -19,11 +32,10 @@ export const { ObserveModule, ObserveInstrument } = createObserveModule();
       appSecret: process.env.OBSERVE_APP_SECRET ?? '',
       serviceId: 'facility-search-api',
     }),
-    // Rate limit: each IP address may send 100 requests per minute.
+    // Rate limit: each IP address may send THROTTLE_LIMIT (100) requests per minute.
     ThrottlerModule.forRoot({
-      throttlers: [
-        { ttl: 60_000, limit: Number(process.env.THROTTLE_LIMIT ?? 100) },
-      ],
+      errorMessage: 'Too many requests',
+      throttlers: [{ ttl: 60_000, limit: throttleLimit() }],
     }),
     FacilitySearchModule,
   ],

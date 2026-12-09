@@ -3,6 +3,7 @@ import { Test } from '@nestjs/testing';
 import request from 'supertest';
 import { App } from 'supertest/types.js';
 import { AppModule } from '../src/app.module.js';
+import { setupSwagger } from '../src/swagger.js';
 
 // Starts the whole app and calls it over HTTP, like a real client would.
 describe('Facility Search API (e2e)', () => {
@@ -20,6 +21,7 @@ describe('Facility Search API (e2e)', () => {
       imports: [AppModule],
     }).compile();
     app = moduleRef.createNestApplication();
+    setupSwagger(app);
     await app.init();
 
     // Sign in once and reuse the token (the mock login takes 0.5-2 seconds).
@@ -102,6 +104,12 @@ describe('Facility Search API (e2e)', () => {
       });
     });
 
+    it('uses the default for an empty page or limit', async () => {
+      const response = await get('/facilities?page=&limit=').expect(200);
+
+      expect(response.body.meta).toMatchObject({ page: 1, limit: 20 });
+    });
+
     it('answers 400 for an invalid page or limit', async () => {
       await get('/facilities?limit=101').expect(400);
       await get('/facilities?page=0').expect(400);
@@ -128,4 +136,30 @@ describe('Facility Search API (e2e)', () => {
 
   it('GET /health works without a token', () =>
     request(app.getHttpServer()).get('/health').expect(200, { status: 'ok' }));
+
+  it('GET /docs-json documents the routes and their responses', async () => {
+    const response = await request(app.getHttpServer())
+      .get('/docs-json')
+      .expect(200);
+    const paths = response.body.paths;
+
+    expect(Object.keys(paths)).toEqual(
+      expect.arrayContaining([
+        '/auth/login',
+        '/facilities',
+        '/facilities/{id}',
+        '/health',
+      ]),
+    );
+    expect(Object.keys(paths['/facilities'].get.responses)).toEqual(
+      expect.arrayContaining(['200', '400', '401', '429']),
+    );
+    expect(
+      paths['/facilities'].get.responses['200'].content['application/json']
+        .schema,
+    ).toBeDefined();
+    expect(Object.keys(paths['/facilities/{id}'].get.responses)).toEqual(
+      expect.arrayContaining(['200', '401', '404', '429']),
+    );
+  });
 });

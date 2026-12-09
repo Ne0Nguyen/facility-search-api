@@ -1,27 +1,37 @@
+import { z } from 'zod';
+
+/*
+ * The response shapes. Each is a Zod schema so that Swagger can document it
+ * (see the controller); the TypeScript types below are derived from them.
+ */
+
 /** One facility, exactly as it is stored in data/facilities.json. */
-export interface Facility {
-  id: string;
-  name: string;
-  address: string;
-  location: { latitude: number; longitude: number };
+export const facilitySchema = z.object({
+  id: z.string(),
+  name: z.string(),
+  address: z.string(),
+  location: z.object({ latitude: z.number(), longitude: z.number() }),
   /** The amenities of this facility, e.g. "Pool", "Sauna". */
-  facilities: string[];
-}
+  facilities: z.array(z.string()),
+});
+export type Facility = z.infer<typeof facilitySchema>;
 
 /** What the search returns for each match: just enough to show a result list. */
-export interface FacilitySummary {
-  id: string;
-  name: string;
-  address: string;
-}
+export const facilitySummarySchema = facilitySchema.pick({
+  id: true,
+  name: true,
+  address: true,
+});
+export type FacilitySummary = z.infer<typeof facilitySummarySchema>;
 
-export interface SearchResult {
-  data: FacilitySummary[];
-  meta: {
-    page: number;
-    limit: number;
+export const searchResultSchema = z.object({
+  data: z.array(facilitySummarySchema),
+  meta: z.object({
+    page: z.number().int(),
+    limit: z.number().int(),
     /** How many facilities match, on all pages together. */
-    total: number;
-    totalPages: number;
-  };
-}
+    total: z.number().int(),
+    totalPages: z.number().int(),
+  }),
+});
+export type SearchResult = z.infer<typeof searchResultSchema>;

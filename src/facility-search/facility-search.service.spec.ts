@@ -45,6 +45,21 @@ describe('FacilitySearchService', () => {
       ]);
     });
 
+    it('orders facilities with the same name by id', () => {
+      const twins = new FacilitySearchService();
+      twins.setFacilities([
+        facility('b', 'Same Gym', []),
+        facility('c', 'Same Gym', []),
+        facility('a', 'Same Gym', []),
+      ]);
+
+      expect(twins.search(query()).data.map((item) => item.id)).toEqual([
+        'a',
+        'b',
+        'c',
+      ]);
+    });
+
     it('returns only id, name and address', () => {
       expect(service.search(query({ q: 'velocity' })).data).toEqual([
         { id: 'f2', name: 'Velocity Gym', address: 'f2 Example St' },

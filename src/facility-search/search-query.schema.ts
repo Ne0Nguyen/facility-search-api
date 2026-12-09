@@ -12,9 +12,17 @@ export const searchQuerySchema = z.object({
   q: z.string().trim().max(100).optional(),
   /** Comma-separated amenities. A facility matches when it has at least one. */
   amenities: z.string().max(200).optional(),
-  page: z.coerce.number().int().min(1).default(1),
-  limit: z.coerce.number().int().min(1).max(100).default(20),
+  page: blankAsMissing(z.coerce.number().int().min(1).default(1)),
+  limit: blankAsMissing(z.coerce.number().int().min(1).max(100).default(20)),
 });
+
+/**
+ * Treats an empty value (`?page=`) as an absent one, so it gets the default.
+ * Without this, coercion would turn "" into 0 and answer 400.
+ */
+function blankAsMissing<T extends z.ZodType>(schema: T) {
+  return z.preprocess((value) => (value === '' ? undefined : value), schema);
+}
 
 /** The TypeScript type of a validated query, derived from the schema above. */
 export type SearchQuery = z.infer<typeof searchQuerySchema>;

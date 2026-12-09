@@ -6,6 +6,9 @@ import type { SearchQuery } from './search-query.schema.js';
 
 const DATA_FILE = join(import.meta.dirname, 'data', 'facilities.json');
 
+/** A fixed locale, so the order does not depend on the server's settings. */
+const collator = new Intl.Collator('en');
+
 /** A facility plus lower-cased copies of the fields we search on. */
 interface SearchableFacility {
   facility: Facility;
@@ -34,13 +37,17 @@ export class FacilitySearchService implements OnModuleInit {
   /**
    * Prepares the data for fast searching. This work is done once here, so it
    * is not repeated on every request:
-   * - sort by name, so results are always in the same order;
+   * - sort by name, then id for equal names, so results (and pages) are
+   *   always in the same order;
    * - lower-case names and amenities, so matching ignores case;
    * - index by id, so finding one facility is a single Map lookup.
    */
   setFacilities(facilities: Facility[]): void {
     this.items = [...facilities]
-      .sort((a, b) => a.name.localeCompare(b.name))
+      .sort(
+        (a, b) =>
+          collator.compare(a.name, b.name) || collator.compare(a.id, b.id),
+      )
       .map((facility) => ({
         facility,
         name: facility.name.toLowerCase(),

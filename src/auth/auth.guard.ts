@@ -9,6 +9,9 @@ import type { Request } from 'express';
 import { verifyToken, type User } from './mock-auth.js';
 import { IS_PUBLIC } from './public.decorator.js';
 
+/** "Bearer <token>": the scheme, whitespace, then exactly one token. */
+const BEARER = /^Bearer\s+(\S+)$/i;
+
 /**
  * Runs before every route handler and decides whether the request may continue.
  *
@@ -28,11 +31,12 @@ export class AuthGuard implements CanActivate {
     if (isPublic) return true;
 
     // 2. Read the token from the header "Authorization: Bearer <token>".
+    //    The scheme name is case-insensitive (RFC 9110), so "bearer" works too.
     const request = context
       .switchToHttp()
       .getRequest<Request & { user?: User }>();
-    const [type, token] = request.headers.authorization?.split(' ') ?? [];
-    if (type !== 'Bearer' || !token) {
+    const token = BEARER.exec(request.headers.authorization ?? '')?.[1];
+    if (!token) {
       throw new UnauthorizedException('Missing bearer token');
     }
 

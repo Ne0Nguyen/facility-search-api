@@ -4,7 +4,7 @@ A REST API to search fitness facilities by name, filter them by amenities and re
 
 ## Run it
 
-Requires Node.js 24.
+Requires Node.js 24. Settings (`PORT`, `THROTTLE_LIMIT`) can go in a `.env` file: copy `.env.example`. The `start` scripts load it when it exists.
 
 ```bash
 npm install
@@ -29,7 +29,7 @@ curl -H 'Authorization: Bearer TOKEN' http://localhost:3000/facilities/facility-
 
 | Command | What it does |
 | --- | --- |
-| `npm test` | Unit tests of the search logic |
+| `npm test` | Unit tests of the search logic and the auth guard |
 | `npm run test:e2e` | End-to-end tests: starts the app and calls it over HTTP |
 | `npm run lint` | Lint |
 | `npm run build` then `npm run start:prod` | Compile once and run `dist/main.js` |
@@ -50,8 +50,8 @@ curl -H 'Authorization: Bearer TOKEN' http://localhost:3000/facilities/facility-
 | --- | --- | --- |
 | `q` | none | Part of the name, case-insensitive. Without it, every facility is listed. |
 | `amenities` | none | Comma-separated, e.g. `Pool,Sauna`. A facility matches when it has at least one. |
-| `page` | `1` | Starts at 1. |
-| `limit` | `20` | 1 to 100. |
+| `page` | `1` | Starts at 1. Empty (`page=`) means the default. |
+| `limit` | `20` | 1 to 100. Empty means the default. |
 
 ```json
 {
@@ -62,7 +62,7 @@ curl -H 'Authorization: Bearer TOKEN' http://localhost:3000/facilities/facility-
 }
 ```
 
-Results are sorted by name.
+Results are sorted by name (then by id when names are equal), so paging is stable.
 
 ### `GET /facilities/:id`
 
@@ -78,7 +78,7 @@ Results are sorted by name.
 
 ### Errors
 
-Errors use NestJS's standard body: `{ "statusCode", "message", "error" }`.
+Errors use NestJS's standard body: `{ "statusCode", "message", "error" }`. The rate limiter's 429 is the exception: its body is `{ "statusCode": 429, "message": "Too many requests" }`, with no `error` field.
 
 | Status | When |
 | --- | --- |
@@ -91,7 +91,8 @@ Errors use NestJS's standard body: `{ "statusCode", "message", "error" }`.
 
 ```
 src/
-  main.ts                           starts the server and sets up Swagger
+  main.ts                           starts the server
+  swagger.ts                        sets up Swagger at /docs
   app.module.ts                     root module: wires everything together
   health.controller.ts              GET /health
   auth/
@@ -135,9 +136,10 @@ This is the simplest approach that meets the stated scale. Its cost grows with t
 
 The guard uses the provided `verifyToken()`. It also refuses a token that decodes correctly and contains no user, because `verifyToken()` returns `undefined` for those and does not throw.
 
-Two known weaknesses come from the mock, and a real identity provider would remove both:
+Three known weaknesses come from the mock, and a real identity provider would remove all of them:
 
 - The mock token is plain base64 with no signature, so anyone can create one.
+- The token's `exp` is never checked, so a token never expires.
 - `verifyToken()` waits 100 to 500 ms on every call, so each request takes at least that long. In production I would verify a signed JWT locally, which takes well under a millisecond.
 
 ### Validation
@@ -152,7 +154,7 @@ Not done: a caching layer. Search already answers from memory in a few milliseco
 
 ## Limitations and next steps
 
-- The rate-limit counters are in the memory of one process. Running several instances needs a shared store such as Redis.
+- The rate-limit counters are in the memory of one process. Running several instances needs a shared store such as Redis. Behind a proxy or load balancer, Express's `trust proxy` setting must be configured, or every client is counted as the proxy's address.
 - The data is loaded at startup and is read-only. Changing it means a restart.
 - Matching is plain "contains". There is no typo tolerance and no search by address or suburb.
 - The amenity filter only supports "has any of these". An "all of these" mode would be a small addition.
