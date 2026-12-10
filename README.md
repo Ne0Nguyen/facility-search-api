@@ -4,7 +4,7 @@ A REST API to search fitness facilities by name, filter them by amenities and re
 
 ## Run it
 
-Requires Node.js 24. Settings (`PORT`, `THROTTLE_LIMIT`) can go in a `.env` file: copy `.env.example`. The `start` scripts load it when it exists.
+Requires Node.js 24. Settings (`PORT`, `THROTTLE_LIMIT`, `CORS_ORIGINS`) can go in a `.env` file: copy `.env.example`. The `start` scripts load it when it exists.
 
 ```bash
 npm install
@@ -31,8 +31,18 @@ curl -H 'Authorization: Bearer TOKEN' http://localhost:3000/facilities/facility-
 | --- | --- |
 | `npm test` | Unit tests of the search logic and the auth guard |
 | `npm run test:e2e` | End-to-end tests: starts the app and calls it over HTTP |
-| `npm run lint` | Lint |
+| `npm run bench` | Times the search on 100,000 generated facilities |
+| `npm run lint`, `npm run format:check` | Lint, and check the formatting |
 | `npm run build` then `npm run start:prod` | Compile once and run `dist/main.js` |
+
+With Docker:
+
+```bash
+docker build -t facility-search-api .
+docker run -p 3000:3000 facility-search-api
+```
+
+CI (`.github/workflows/ci.yml`) runs the format check, lint, build, unit and e2e tests, and the Docker build on every push to `main` and every pull request.
 
 ## Endpoints
 
@@ -92,6 +102,7 @@ Errors use NestJS's standard body: `{ "statusCode", "message", "error" }`. The r
 ```
 src/
   main.ts                           starts the server
+  configure-app.ts                  security headers, CORS, Swagger
   swagger.ts                        sets up Swagger at /docs
   app.module.ts                     root module: wires everything together
   health.controller.ts              GET /health
@@ -108,15 +119,19 @@ src/
     data/facilities.json            the provided data
 test/
   app.e2e-spec.ts                   end-to-end tests
+  rate-limit.e2e-spec.ts            end-to-end test of the rate limit
+bench/
+  search.bench.ts                   search timings on 100,000 facilities
 ```
 
 A request to `GET /facilities?q=city` goes through these steps:
 
-1. `ThrottlerGuard` checks the rate limit.
-2. `AuthGuard` checks the token.
-3. The validation pipe checks the query string against `searchQuerySchema`.
-4. `FacilitySearchController.search()` calls `FacilitySearchService.search()`.
-5. The returned object is sent as JSON.
+1. `helmet` adds the security headers (and CORS headers, for an allowed origin).
+2. `ThrottlerGuard` checks the rate limit.
+3. `AuthGuard` checks the token.
+4. The validation pipe checks the query string against `searchQuerySchema`.
+5. `FacilitySearchController.search()` calls `FacilitySearchService.search()`.
+6. The returned object is sent as JSON.
 
 ## Design decisions
 
@@ -126,7 +141,15 @@ The requirement is partial matching that still performs with 100,000+ facilities
 
 At startup the service prepares the data once: it sorts the facilities by name, stores a lower-cased copy of each name and amenity, and builds a `Map` from id to facility. A search is then one pass over the list with `includes()`, with no sorting and no lower-casing of stored data per request. Reading one facility is a `Map` lookup.
 
-Measured on 100,000 generated facilities: about 2.5 ms per search on a laptop.
+`npm run bench` measures this on 100,000 facilities (copies of the bundled 100). On a laptop:
+
+| Case | Mean time |
+| --- | --- |
+| `q=harbour` (few matches) | 2.4 ms |
+| `q=fit` (many matches) | 2.6 ms |
+| no search term (every facility matches) | 1.7 ms |
+| `q=city&amenities=Pool,Sauna` | 2.8 ms |
+| `GET /facilities/:id` lookup | under 0.001 ms |
 
 This is the simplest approach that meets the stated scale. Its cost grows with the number of facilities, and the data must fit in memory. With millions of rows, or data that changes, I would move it to a database with a text index (for example Postgres with `pg_trgm`) or a search engine. Only `FacilitySearchService` would change.
 
@@ -146,6 +169,16 @@ Three known weaknesses come from the mock, and a real identity provider would re
 
 The query string and the login body are checked with Zod schemas. An invalid value is answered with 400 and a message naming the field, before the controller method runs.
 
+How it works: `StandardSchemaValidationPipe` is registered once for the whole app (`APP_PIPE` in `app.module.ts`). It validates every parameter that declares a schema, such as `@Query({ schema: searchQuerySchema })`, and replaces the raw value with the parsed one, so `page` arrives as the number `2`, not the string `"2"`. The response schemas in `facility.ts` feed Swagger through `standardSchema` in `@ApiOkResponse`, so the documentation is generated from the same definitions as the types.
+
+The classic NestJS approach does the same with a DTO class: `class SearchQueryDto { @IsOptional() @IsString() q?: string; @Type(() => Number) @IsInt() @Min(1) page = 1; ... }`, the global `ValidationPipe({ transform: true })`, and `@ApiProperty()` on each field for Swagger. I chose Zod because one schema gives the validation, the TypeScript type (`z.infer`) and the documentation, with no decorators to keep in step.
+
+The data file is validated too: at startup `parseFacilities()` checks every facility against `facilitySchema` and refuses an id that appears twice. Bad data stops the app with a message naming the problem, instead of failing on the request that reads it.
+
+### Security headers and CORS
+
+`helmet` adds the usual security headers to every response (`X-Content-Type-Options`, a Content-Security-Policy, `Strict-Transport-Security`) and removes `X-Powered-By`. CORS is off by default; `CORS_ORIGINS` lists the browser origins that may call the API, e.g. `CORS_ORIGINS=https://app.example.com,http://localhost:5173`.
+
 ### Stretch goals
 
 Done: amenity filter, pagination, health check, Swagger documentation, rate limiting (100 requests per minute per IP address).
@@ -158,4 +191,4 @@ Not done: a caching layer. Search already answers from memory in a few milliseco
 - The data is loaded at startup and is read-only. Changing it means a restart.
 - Matching is plain "contains". There is no typo tolerance and no search by address or suburb.
 - The amenity filter only supports "has any of these". An "all of these" mode would be a small addition.
-- Not done: Dockerfile, CI, structured logging configuration.
+- Not done: structured (JSON) logging configuration.

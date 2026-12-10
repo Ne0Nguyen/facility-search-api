@@ -1,13 +1,40 @@
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { Injectable, NotFoundException, OnModuleInit } from '@nestjs/common';
-import type { Facility, SearchResult } from './facility.js';
+import { z } from 'zod';
+import {
+  facilitySchema,
+  type Facility,
+  type SearchResult,
+} from './facility.js';
 import type { SearchQuery } from './search-query.schema.js';
 
 const DATA_FILE = join(import.meta.dirname, 'data', 'facilities.json');
 
 /** A fixed locale, so the order does not depend on the server's settings. */
 const collator = new Intl.Collator('en');
+
+/**
+ * Checks the loaded data before the app serves it: every facility has the
+ * fields the API promises, with the right types, and no id appears twice.
+ * Bad data stops the app at startup with a message naming the problem,
+ * instead of failing on the request that happens to read it.
+ */
+export function parseFacilities(data: unknown): Facility[] {
+  const result = z.array(facilitySchema).safeParse(data);
+  if (!result.success) {
+    throw new Error(`Invalid facility data:\n${z.prettifyError(result.error)}`);
+  }
+
+  const seen = new Set<string>();
+  for (const { id } of result.data) {
+    if (seen.has(id)) {
+      throw new Error(`Invalid facility data: id "${id}" appears twice`);
+    }
+    seen.add(id);
+  }
+  return result.data;
+}
 
 /** A facility plus lower-cased copies of the fields we search on. */
 interface SearchableFacility {
@@ -31,7 +58,7 @@ export class FacilitySearchService implements OnModuleInit {
   /** Nest calls this once at startup, before the first request arrives. */
   async onModuleInit(): Promise<void> {
     const json = await readFile(DATA_FILE, 'utf8');
-    this.setFacilities(JSON.parse(json) as Facility[]);
+    this.setFacilities(parseFacilities(JSON.parse(json)));
   }
 
   /**

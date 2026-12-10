@@ -7,10 +7,13 @@ import { z } from 'zod';
 
 /** One facility, exactly as it is stored in data/facilities.json. */
 export const facilitySchema = z.object({
-  id: z.string(),
-  name: z.string(),
+  id: z.string().min(1),
+  name: z.string().min(1),
   address: z.string(),
-  location: z.object({ latitude: z.number(), longitude: z.number() }),
+  location: z.object({
+    latitude: z.number().min(-90).max(90),
+    longitude: z.number().min(-180).max(180),
+  }),
   /** The amenities of this facility, e.g. "Pool", "Sauna". */
   facilities: z.array(z.string()),
 });

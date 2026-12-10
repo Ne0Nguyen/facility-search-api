@@ -1,6 +1,9 @@
 import { NotFoundException } from '@nestjs/common';
 import type { Facility } from './facility.js';
-import { FacilitySearchService } from './facility-search.service.js';
+import {
+  FacilitySearchService,
+  parseFacilities,
+} from './facility-search.service.js';
 import type { SearchQuery } from './search-query.schema.js';
 
 function facility(id: string, name: string, amenities: string[]): Facility {
@@ -134,5 +137,32 @@ describe('FacilitySearchService', () => {
 
     expect(real.search(query()).meta.total).toBe(100);
     expect(real.findOne('facility-001').name).toBe('City Fitness Central');
+  });
+});
+
+describe('parseFacilities', () => {
+  const valid = facility('f1', 'City Fitness Central', ['Pool']);
+
+  it('accepts well-formed data', () => {
+    expect(parseFacilities([valid])).toEqual([valid]);
+  });
+
+  it.each([
+    ['is not a list', { facilities: [] }],
+    ['misses a field', [{ ...valid, address: undefined }]],
+    ['has a field of the wrong type', [{ ...valid, facilities: 'Pool' }]],
+    ['has an empty id', [{ ...valid, id: '' }]],
+    [
+      'has a latitude out of range',
+      [{ ...valid, location: { latitude: 120, longitude: 151 } }],
+    ],
+  ])('refuses data that %s', (_, data) => {
+    expect(() => parseFacilities(data)).toThrow(/Invalid facility data/);
+  });
+
+  it('refuses an id that appears twice', () => {
+    expect(() =>
+      parseFacilities([valid, { ...valid, name: 'Another Gym' }]),
+    ).toThrow('id "f1" appears twice');
   });
 });

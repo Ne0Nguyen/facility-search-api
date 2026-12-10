@@ -3,9 +3,11 @@ import { Test } from '@nestjs/testing';
 import request from 'supertest';
 import { App } from 'supertest/types.js';
 import { AppModule } from '../src/app.module.js';
-import { setupSwagger } from '../src/swagger.js';
+import { configureApp } from '../src/configure-app.js';
 
 // Starts the whole app and calls it over HTTP, like a real client would.
+const ALLOWED_ORIGIN = 'https://app.example.com';
+
 describe('Facility Search API (e2e)', () => {
   let app: INestApplication<App>;
   let token: string;
@@ -21,7 +23,7 @@ describe('Facility Search API (e2e)', () => {
       imports: [AppModule],
     }).compile();
     app = moduleRef.createNestApplication();
-    setupSwagger(app);
+    configureApp(app, { corsOrigins: [ALLOWED_ORIGIN] });
     await app.init();
 
     // Sign in once and reuse the token (the mock login takes 0.5-2 seconds).
@@ -33,6 +35,38 @@ describe('Facility Search API (e2e)', () => {
   }, 15_000);
 
   afterAll(() => app.close());
+
+  describe('security headers and CORS', () => {
+    it('sends the helmet security headers', async () => {
+      const response = await request(app.getHttpServer())
+        .get('/health')
+        .expect(200);
+
+      expect(response.headers['x-content-type-options']).toBe('nosniff');
+      expect(response.headers['content-security-policy']).toBeDefined();
+      expect(response.headers['x-powered-by']).toBeUndefined();
+    });
+
+    it('allows a listed origin', async () => {
+      const response = await request(app.getHttpServer())
+        .get('/health')
+        .set('Origin', ALLOWED_ORIGIN)
+        .expect(200);
+
+      expect(response.headers['access-control-allow-origin']).toBe(
+        ALLOWED_ORIGIN,
+      );
+    });
+
+    it('gives no CORS header to another origin', async () => {
+      const response = await request(app.getHttpServer())
+        .get('/health')
+        .set('Origin', 'https://evil.example.com')
+        .expect(200);
+
+      expect(response.headers['access-control-allow-origin']).toBeUndefined();
+    });
+  });
 
   describe('authentication', () => {
     it('answers 401 without a token', async () => {

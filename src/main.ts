@@ -1,13 +1,15 @@
 import { NestFactory } from '@nestjs/core';
 import { AppModule, ObserveInstrument } from './app.module.js';
-import { setupSwagger } from './swagger.js';
+import { configureApp, parseCorsOrigins } from './configure-app.js';
 
 async function bootstrap() {
   const app = await NestFactory.create(AppModule, {
     instrument: ObserveInstrument,
   });
 
-  setupSwagger(app);
+  configureApp(app, {
+    corsOrigins: parseCorsOrigins(process.env.CORS_ORIGINS),
+  });
 
   // On SIGTERM or SIGINT, stop accepting connections and run the modules'
   // shutdown hooks before the process exits.
